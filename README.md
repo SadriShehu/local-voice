@@ -19,6 +19,7 @@ voice ask "what is a monad?"     # type a question, hear the answer
 voice say "Dinner is ready."     # read text aloud (or pipe it in)
 voice listen --copy              # dictate: record, print, copy to the clipboard
 voice transcribe meeting.m4a     # transcribe audio or video files
+voice mic                        # test the microphone: your level, and when speech is heard
 ```
 
 ## Requirements
@@ -50,11 +51,28 @@ use the microphone.
 1.2 seconds sends what you said. The reply is printed as it is spoken. Say "goodbye",
 or press Ctrl-C, to stop.
 
+While it listens, a bar shows how loud the microphone hears you:
+
+```
+████████┃███████········ hearing you
+```
+
+Speech counts once the bar passes the `┃`. That line is not fixed: before the first
+turn, voice listens to the room for a moment and puts the line 12 dB over its noise, and
+it keeps adjusting while nobody speaks. So a quiet microphone works as well as a loud one,
+and so does a room with a fan. Speech is over when the sound falls far under how loud you
+were, for the length of the pause.
+
+Hands-free listening hears every voice in the room, not only yours. With a television
+or other people talking nearby, use push to talk (`-ptt`): Enter starts recording and
+Enter sends it.
+
 | Flag | Default | |
 |---|---|---|
-| `-ptt` | off | push to talk: Enter starts recording, Enter sends it. Good in a noisy room |
-| `-threshold` | `2` | how loud, in percent, counts as speech. Raise it if listening never ends |
+| `-ptt` | off | push to talk: Enter starts recording, Enter sends it. Best with other voices in the room |
 | `-pause` | `1.2` | seconds of quiet that end what you say |
+| `-max` | `30` | longest recording, in seconds |
+| `-threshold` | `0` | a fixed loudness, in percent, that counts as speech; `0` learns it from the room |
 | `-voice` | the default | the voice to speak with; `voice voices` lists all 38 |
 | `-llm` | `qwen3.5:9b` | any chat model in Ollama |
 | `-lang` | `en` | the language you speak, or `auto` |
@@ -106,10 +124,15 @@ network traffic is downloading the models during setup, and Ollama's own update 
 
 Run `voice doctor` first: it lists anything missing and the command that fixes it.
 
-- **"listening…" never ends.** The room is louder than the threshold: raise it
-  (`-threshold 4`), or use `-ptt`.
-- **Nothing is recorded.** Allow your terminal app in System Settings › Privacy &
-  Security › Microphone, and check the input device in System Settings › Sound.
+- **It listens but does not react.** Run `voice mic` and speak. If the bar does not move,
+  the microphone does not hear you: allow your terminal app in System Settings › Privacy
+  & Security › Microphone, and check the input device and its volume in System Settings ›
+  Sound › Input. A MacBook's own microphone is off while the lid is closed.
+- **It keeps listening after you stop.** Something else in the room is loud enough to
+  count as speech, often a television or other people. Use `-ptt`. After `-max`
+  seconds the recording is sent anyway.
+- **Whisper mishears you.** Raise the input volume in System Settings › Sound › Input,
+  or move closer: a recording just above the room's noise is hard to make out.
 - **The first answer is slow.** The first request after loading compiles the model for
   the GPU; replies after it are quick. `voice chat` loads the model while Whisper starts.
 

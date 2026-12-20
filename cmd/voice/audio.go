@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"time"
 )
 
 // speechRate is the sample rate of Phonon's PCM: 16-bit mono at 24 kHz.
@@ -80,50 +79,159 @@ func (s *speaker) wait() error {
 }
 
 type recordOpts struct {
-	threshold float64 // percent of full scale that counts as speech
+	threshold float64 // loudness, in percent of full scale, that counts as speech; 0 learns it from the room
 	silence   float64 // seconds of quiet that end an utterance
 	max       int     // seconds, at most
 	ptt       bool    // push to talk: Enter starts and Enter stops
 }
 
-// record captures one utterance from the default microphone as 16 kHz mono
-// WAV. Hands-free, sox waits for sound above the threshold and stops after a
-// pause; push to talk, Enter starts and stops it.
-func record(ctx context.Context, path string, o recordOpts, keys *bufio.Reader) error {
-	args := []string{"-q", "-V1", "-c", "1", "-r", "16000", "-b", "16", path}
-	if !o.ptt {
-		th := strconv.FormatFloat(o.threshold, 'f', -1, 64) + "%"
-		args = append(args, "silence", "1", "0.1", th, "1", strconv.FormatFloat(o.silence, 'f', -1, 64), th)
+// mic records utterances from the default microphone. Hands-free, the
+// detector decides where speech starts and stops; push to talk, Enter does.
+// Either way it draws the input level as it goes, so a microphone that does
+// not hear you shows at once.
+type mic struct {
+	opts  recordOpts
+	det   *detector
+	keys  *bufio.Reader
+	meter bool
+}
+
+func newMic(o recordOpts, keys *bufio.Reader) *mic {
+	return &mic{opts: o, det: newDetector(o), keys: keys, meter: styled(os.Stderr)}
+}
+
+// openMic starts sox reading the default microphone as raw 16 kHz mono PCM,
+// in small buffers so each frame arrives as it is spoken.
+func openMic(ctx context.Context) (*exec.Cmd, io.ReadCloser, error) {
+	cmd := exec.CommandContext(ctx, "rec", "-q", "-V1", "--buffer", strconv.Itoa(2*frameBytes),
+		"-t", "raw", "-r", strconv.Itoa(micRate), "-e", "signed-integer", "-b", "16", "-c", "1", "-")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, err
 	}
-	args = append(args, "trim", "0", strconv.Itoa(o.max))
-	cmd := exec.CommandContext(ctx, "rec", args...)
-	// An interrupt lets sox finish the WAV header; a kill would leave it wrong.
-	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-	cmd.WaitDelay = 3 * time.Second
 	cmd.Stderr = os.Stderr
-	if !o.ptt {
-		if err := cmd.Run(); err != nil && ctx.Err() == nil {
-			return fmt.Errorf("rec: %w (brew install sox; allow the terminal to use the microphone)", err)
-		}
-		return ctx.Err()
+	if err := cmd.Start(); err != nil {
+		return nil, nil, fmt.Errorf("rec: %w (brew install sox)", err)
 	}
-	if _, err := keys.ReadString('\n'); err != nil {
+	return cmd, out, nil
+}
+
+func closeMic(cmd *exec.Cmd) {
+	cmd.Process.Kill()
+	cmd.Wait()
+}
+
+// readFrame reads the next frame from the microphone.
+func readFrame(ctx context.Context, out io.Reader, frame []byte) error {
+	if _, err := io.ReadFull(out, frame); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("the microphone stopped (%v); check System Settings › Privacy & Security › Microphone", err)
+	}
+	return nil
+}
+
+// record captures one utterance into path as a 16 kHz mono WAV file.
+func (m *mic) record(ctx context.Context, path string) error {
+	if m.opts.ptt {
+		if _, err := m.keys.ReadString('\n'); err != nil {
+			return err
+		}
+	} else if !m.meter {
+		fmt.Fprintln(os.Stderr, "listening…")
+	}
+	cmd, out, err := openMic(ctx)
+	if err != nil {
 		return err
 	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("rec: %w (brew install sox)", err)
+	defer closeMic(cmd)
+	var stop chan struct{}
+	if m.opts.ptt {
+		stop = make(chan struct{})
+		go func() { m.keys.ReadString('\n'); close(stop) }()
 	}
-	clearLine(os.Stdout)
-	fmt.Print("● recording, Enter to send ")
-	stop := make(chan struct{})
-	go func() { keys.ReadString('\n'); close(stop) }()
-	select {
-	case <-stop:
-	case <-ctx.Done():
+
+	frame := make([]byte, frameBytes)
+	var pre [][]byte // the latest frames before speech began
+	var pcm []byte
+	speaking := m.opts.ptt
+	var peak float64
+	for n := 1; ; n++ {
+		if err := readFrame(ctx, out, frame); err != nil {
+			return err
+		}
+		rms := frameRMS(frame)
+		peak = max(peak, rms)
+		label, threshold := "● recording, Enter to send", 0.0
+		if m.opts.ptt {
+			pcm = append(pcm, frame...)
+			select {
+			case <-stop:
+				return m.write(path, pcm)
+			default:
+			}
+			if len(pcm) >= m.opts.max*micRate*2 {
+				return m.write(path, pcm)
+			}
+		} else {
+			ev := m.det.push(rms)
+			if speaking {
+				pcm = append(pcm, frame...)
+			} else {
+				pre = append(pre, append([]byte(nil), frame...))
+				if len(pre) > preFrames+startFrames {
+					pre = pre[1:]
+				}
+			}
+			switch ev {
+			case vadStarted:
+				speaking = true
+				for _, f := range pre {
+					pcm = append(pcm, f...)
+				}
+				pre = nil
+			case vadDiscarded:
+				speaking, pcm = false, nil
+			case vadEnded:
+				return m.write(path, pcm)
+			case vadTooLong:
+				if m.meter {
+					fmt.Fprint(os.Stderr, "\r\033[K")
+				}
+				fmt.Fprintf(os.Stderr, "(still hearing sound after %d s: other voices or noise in the room keep it listening; -ptt lets you say when you are done)\n", m.opts.max)
+				return m.write(path, pcm)
+			}
+			threshold, _ = m.det.thresholds()
+			switch {
+			case !m.det.calibrated():
+				label = "● measuring the room, a moment…"
+			case speaking:
+				label = "● hearing you"
+			default:
+				label = "● listening"
+			}
+		}
+		if m.meter && n%5 == 0 { // ten times a second
+			fmt.Fprintf(os.Stderr, "\r\033[K%s %s", meter(peak, threshold), label)
+			peak = 0
+		}
 	}
-	cmd.Process.Signal(os.Interrupt)
-	cmd.Wait() // sox reports the interrupt as an error; the file is complete
-	return ctx.Err()
+}
+
+func (m *mic) write(path string, pcm []byte) error {
+	if m.meter {
+		fmt.Fprint(os.Stderr, "\r\033[K")
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := writeWav(f, pcm, micRate); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // cue plays a short system sound: the turn is yours.

@@ -147,12 +147,19 @@ func (o *ollama) chat(ctx context.Context, model string, numCtx int, msgs []mess
 	return reply.String(), nil
 }
 
-// load puts the chat model in memory ahead of the first question.
-func (o *ollama) load(ctx context.Context, model string, numCtx int) error {
-	resp, err := o.post(ctx, "/api/generate", map[string]any{
+// load readies the chat model ahead of the first question. A one-word
+// reply to the system prompt loads the model, compiles it for the GPU and
+// caches the prompt, all of which would otherwise delay the first answer.
+func (o *ollama) load(ctx context.Context, model string, numCtx int, system string) error {
+	opts := chatOptions(numCtx)
+	opts["num_predict"] = 1
+	resp, err := o.post(ctx, "/api/chat", map[string]any{
 		"model":      model,
+		"messages":   []message{{Role: "system", Content: system}, {Role: "user", Content: "Hi"}},
+		"stream":     false,
+		"think":      false,
 		"keep_alive": keepAlive,
-		"options":    chatOptions(numCtx),
+		"options":    opts,
 	})
 	if err != nil {
 		return err

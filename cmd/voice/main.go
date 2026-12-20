@@ -28,6 +28,7 @@ Usage:
   voice listen [flags]             record what you say and print it
   voice transcribe [flags] FILE... transcribe audio or video files
   voice voices                     list the voices of the speech model
+  voice mic                        test the microphone: see your level and when speech is heard
   voice doctor                     check that every piece is in place
 
 "voice COMMAND -h" lists a command's flags.
@@ -79,9 +80,9 @@ func (c *config) flags(fs *flag.FlagSet, llm, tts, stt bool) {
 
 func (c *config) recordFlags(fs *flag.FlagSet) *recordOpts {
 	o := &recordOpts{}
-	fs.Float64Var(&o.threshold, "threshold", 2, "loudness, in percent, that counts as speech; raise it in a noisy room")
+	fs.Float64Var(&o.threshold, "threshold", 0, "loudness, in percent, that counts as speech; 0 learns it from the room")
 	fs.Float64Var(&o.silence, "pause", 1.2, "seconds of quiet that end what you say")
-	fs.IntVar(&o.max, "max", 60, "longest recording, in seconds")
+	fs.IntVar(&o.max, "max", 30, "longest recording, in seconds")
 	fs.BoolVar(&o.ptt, "ptt", false, "push to talk: Enter starts recording and Enter sends it")
 	return o
 }
@@ -101,6 +102,7 @@ func main() {
 		"listen":     runListen,
 		"transcribe": runTranscribe,
 		"voices":     runVoices,
+		"mic":        runMic,
 		"doctor":     runDoctor,
 	}
 	run, ok := cmds[os.Args[1]]
@@ -146,15 +148,6 @@ func dim(s string) string {
 		return "\033[2m" + s + "\033[0m"
 	}
 	return s
-}
-
-// clearLine wipes a status line such as "listening…" from a terminal.
-func clearLine(f *os.File) {
-	if styled(f) {
-		fmt.Fprint(f, "\r\033[K")
-	} else {
-		fmt.Fprintln(f)
-	}
 }
 
 // timer prints how long each step took, with -v.
@@ -247,7 +240,7 @@ func runChat(ctx context.Context, args []string) error {
 
 	fmt.Fprintf(os.Stderr, "loading %s, whisper and %s…\n", cfg.llm, cfg.tts)
 	loaded := make(chan error, 1)
-	go func() { loaded <- c.ollama.load(ctx, cfg.llm, cfg.numCtx) }()
+	go func() { loaded <- c.ollama.load(ctx, cfg.llm, cfg.numCtx, systemPrompt) }()
 	whisper, err := startWhisper(ctx, cfg.whisperModel, cfg.lang)
 	if err != nil {
 		return err
@@ -263,23 +256,21 @@ func runChat(ctx context.Context, args []string) error {
 	}
 	defer os.RemoveAll(dir)
 	wav := filepath.Join(dir, "turn.wav")
-	keys := bufio.NewReader(os.Stdin)
+	m := newMic(*rec, bufio.NewReader(os.Stdin))
 
 	if rec.ptt {
 		fmt.Println(`Press Enter, speak, and press Enter again. Say "goodbye" or press Ctrl-C to stop.`)
 	} else {
 		fmt.Println(`Speak when you hear the cue; a pause sends it. Say "goodbye" or press Ctrl-C to stop.`)
+		fmt.Println(`The bar shows your level; speech is heard once it passes the ┃.`)
 	}
 	for {
 		if rec.ptt {
-			fmt.Print("○ press Enter to talk ")
-		} else {
-			if !*quiet {
-				cue()
-			}
-			fmt.Print("● listening… ")
+			fmt.Fprint(os.Stderr, "○ press Enter to talk ")
+		} else if !*quiet {
+			cue()
 		}
-		if err := record(ctx, wav, *rec, keys); err != nil {
+		if err := m.record(ctx, wav); err != nil {
 			return err
 		}
 		c.timer.reset()
@@ -288,7 +279,6 @@ func runChat(ctx context.Context, args []string) error {
 			return err
 		}
 		text = cleanTranscript(text)
-		clearLine(os.Stdout)
 		if text == "" {
 			continue
 		}
@@ -404,13 +394,10 @@ func runListen(ctx context.Context, args []string) error {
 	wav := filepath.Join(dir, "listen.wav")
 	if rec.ptt {
 		fmt.Fprint(os.Stderr, "○ press Enter to talk ")
-	} else {
-		fmt.Fprint(os.Stderr, "● listening… ")
 	}
-	if err := record(ctx, wav, *rec, bufio.NewReader(os.Stdin)); err != nil {
+	if err := newMic(*rec, bufio.NewReader(os.Stdin)).record(ctx, wav); err != nil {
 		return err
 	}
-	clearLine(os.Stderr)
 	raw, err := whisperOnce(ctx, cfg.whisperModel, cfg.lang, wav)
 	if err != nil {
 		return err
@@ -480,6 +467,54 @@ func runVoices(ctx context.Context, args []string) error {
 		fmt.Println(v)
 	}
 	return nil
+}
+
+func runMic(ctx context.Context, args []string) error {
+	cfg := &config{}
+	fs := newFlags("mic", "")
+	rec := cfg.recordFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	fmt.Println("Speak, and watch the bar: speech counts once it passes the ┃. Ctrl-C stops.")
+	cmd, out, err := openMic(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeMic(cmd)
+	det := newDetector(*rec)
+	frame := make([]byte, frameBytes)
+	var peak float64
+	heard := 0
+	for n := 1; ; n++ {
+		if err := readFrame(ctx, out, frame); err != nil {
+			return err
+		}
+		rms := frameRMS(frame)
+		peak = max(peak, rms)
+		if ev := det.push(rms); ev == vadEnded || ev == vadTooLong {
+			heard++
+		}
+		if n%5 != 0 {
+			continue
+		}
+		start, _ := det.thresholds()
+		state := "quiet"
+		switch {
+		case !det.calibrated():
+			state = "measuring the room…"
+		case det.speaking:
+			state = "SPEECH"
+		}
+		line := fmt.Sprintf("%s %6.1f dB   room %6.1f dB   starts at %6.1f dB   heard %d   %s",
+			meter(peak, start), dbfs(peak), dbfs(det.floor), dbfs(start), heard, state)
+		if styled(os.Stdout) {
+			fmt.Print("\r\033[K" + line)
+		} else if n%framesPerSec == 0 {
+			fmt.Println(line)
+		}
+		peak = 0
+	}
 }
 
 // checkModels fails early, with the command that fixes it, when a model the
