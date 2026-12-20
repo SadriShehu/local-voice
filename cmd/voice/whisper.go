@@ -18,57 +18,105 @@ import (
 	"time"
 )
 
-// defaultWhisperModel is where setup.sh puts the model: large-v3-turbo,
-// quantized to 8 bits. It is about as accurate as large-v3 at a fraction of
-// the time, and 834 MB leaves the memory to the chat model.
-func defaultWhisperModel() string {
+// whisperDir is where setup.sh puts the Whisper models.
+func whisperDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "whisper", "ggml-large-v3-turbo-q8_0.bin")
+	return filepath.Join(home, ".local", "share", "whisper")
 }
 
-// whisperServer keeps a whisper.cpp model loaded for a conversation, so
-// each turn is heard without loading the model again.
-type whisperServer struct {
+// defaultWhisperModel is large-v3-turbo, quantized to 8 bits. It is about as
+// accurate as large-v3 at a fraction of the time, and 834 MB leaves the
+// memory to the chat model.
+func defaultWhisperModel() string {
+	return filepath.Join(whisperDir(), "ggml-large-v3-turbo-q8_0.bin")
+}
+
+// whisperModelFor is the language's own Whisper model when it is installed,
+// and the default model otherwise.
+func whisperModelFor(l language) string {
+	if l.whisperModel != "" {
+		if p := filepath.Join(whisperDir(), l.whisperModel); fileExists(p) {
+			return p
+		}
+	}
+	return defaultWhisperModel()
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// server is a helper process that keeps a model loaded for as long as voice
+// runs, answering on a local port: whisper-server, or the Albanian voice.
+type server struct {
+	name   string
 	cmd    *exec.Cmd
 	url    string
 	exited chan error
 	log    *tail
 }
 
-func startWhisper(ctx context.Context, model, lang string) (*whisperServer, error) {
+// startServer runs bin with the arguments args gives for a free port, and
+// returns once the process listens there, which it does once its model is
+// loaded.
+func startServer(ctx context.Context, name, bin string, args func(port int) []string) (*server, error) {
 	port, err := freePort()
 	if err != nil {
 		return nil, err
 	}
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	w := &whisperServer{url: "http://" + addr, exited: make(chan error, 1), log: &tail{max: 4 << 10}}
-	w.cmd = exec.Command("whisper-server", "-m", model, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "-l", lang, "-nt")
-	w.cmd.Stdout, w.cmd.Stderr = w.log, w.log
-	if err := w.cmd.Start(); err != nil {
-		return nil, fmt.Errorf("whisper-server: %w (brew install whisper-cpp)", err)
+	s := &server{name: name, url: "http://" + addr, exited: make(chan error, 1), log: &tail{max: 4 << 10}}
+	s.cmd = exec.Command(bin, args(port)...)
+	s.cmd.Stdout, s.cmd.Stderr = s.log, s.log
+	if err := s.cmd.Start(); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	go func() { w.exited <- w.cmd.Wait() }()
-
-	// The server listens once its model is loaded.
+	go func() { s.exited <- s.cmd.Wait() }()
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		select {
-		case err := <-w.exited:
-			return nil, fmt.Errorf("whisper-server stopped (%v):\n%s", err, w.log)
+		case err := <-s.exited:
+			return nil, fmt.Errorf("%s stopped (%v):\n%s", name, err, s.log)
 		case <-ctx.Done():
-			w.close()
+			s.close()
 			return nil, ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
 		if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
 			c.Close()
-			return w, nil
+			return s, nil
 		}
 		if time.Now().After(deadline) {
-			w.close()
-			return nil, fmt.Errorf("whisper-server did not start in time:\n%s", w.log)
+			s.close()
+			return nil, fmt.Errorf("%s did not start in time:\n%s", name, s.log)
 		}
 	}
+}
+
+func (s *server) close() {
+	if s == nil || s.cmd.Process == nil {
+		return
+	}
+	s.cmd.Process.Kill()
+	<-s.exited
+}
+
+// whisperServer keeps a whisper.cpp model loaded for a conversation, so
+// each turn is heard without loading the model again.
+type whisperServer struct{ *server }
+
+func startWhisper(ctx context.Context, model, lang string) (*whisperServer, error) {
+	if _, err := exec.LookPath("whisper-server"); err != nil {
+		return nil, fmt.Errorf("no whisper-server: brew install whisper-cpp")
+	}
+	s, err := startServer(ctx, "whisper-server", "whisper-server", func(port int) []string {
+		return []string{"-m", model, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "-l", lang, "-nt"}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &whisperServer{s}, nil
 }
 
 func (w *whisperServer) transcribe(ctx context.Context, wav string) (string, error) {
@@ -109,14 +157,6 @@ func (w *whisperServer) transcribe(ctx context.Context, wav string) (string, err
 		return "", fmt.Errorf("whisper-server: %s", out.Error)
 	}
 	return out.Text, nil
-}
-
-func (w *whisperServer) close() {
-	if w == nil || w.cmd.Process == nil {
-		return
-	}
-	w.cmd.Process.Kill()
-	<-w.exited
 }
 
 // whisperOnce transcribes one 16 kHz WAV file with whisper-cli, for a

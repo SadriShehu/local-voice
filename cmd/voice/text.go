@@ -65,12 +65,12 @@ var (
 )
 
 // speakable strips the markdown a model writes out of habit, so the voice
-// does not read out asterisks and hashes.
-func speakable(s string) string {
+// does not read out asterisks and hashes, and says link in place of a URL.
+func speakable(s, link string) string {
 	s = reHeading.ReplaceAllString(s, "")
 	s = reListMarker.ReplaceAllString(s, "")
 	s = reLink.ReplaceAllString(s, "$1")
-	s = reURL.ReplaceAllString(s, "a link")
+	s = reURL.ReplaceAllLiteralString(s, link)
 	s = reMarkup.ReplaceAllString(s, "")
 	return strings.Join(strings.Fields(s), " ")
 }
@@ -83,16 +83,6 @@ var reNonSpeech = regexp.MustCompile(`\[[^\]]*\]|\((?i:[^)]*(?:music|applause|la
 func cleanTranscript(s string) string {
 	s = reNonSpeech.ReplaceAllString(s, " ")
 	return strings.Join(strings.Fields(s), " ")
-}
-
-// isGoodbye reports whether what was heard asks to end the conversation.
-func isGoodbye(s string) bool {
-	s = strings.ToLower(strings.TrimFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }))
-	switch s {
-	case "goodbye", "good bye", "bye", "bye bye", "stop", "quit", "exit", "that's all", "thats all":
-		return true
-	}
-	return false
 }
 
 // chunks splits text into pieces small enough for one speech request,

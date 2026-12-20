@@ -20,6 +20,7 @@ const speechRate = 24000
 type speaker struct {
 	texts chan string
 	done  chan error
+	link  string // said in place of a URL
 }
 
 func newSpeaker(ctx context.Context, synth func(context.Context, string) ([]byte, error)) (*speaker, error) {
@@ -67,7 +68,7 @@ func newSpeaker(ctx context.Context, synth func(context.Context, string) ([]byte
 
 // say queues text to be spoken.
 func (s *speaker) say(text string) {
-	if text = speakable(text); text != "" {
+	if text = speakable(text, s.link); text != "" {
 		s.texts <- text
 	}
 }
@@ -83,35 +84,71 @@ type recordOpts struct {
 	silence   float64 // seconds of quiet that end an utterance
 	max       int     // seconds, at most
 	ptt       bool    // push to talk: Enter starts and Enter stops
+	device    string  // input device by name; empty for the system's default
 }
 
-// mic records utterances from the default microphone. Hands-free, the
-// detector decides where speech starts and stops; push to talk, Enter does.
-// Either way it draws the input level as it goes, so a microphone that does
-// not hear you shows at once.
+// mic records utterances from a microphone. It keeps the microphone open
+// from start to close: a Bluetooth headset takes about a second to wake its
+// microphone, which would otherwise cut off the start of every turn. What it
+// hears while nobody records (the assistant's own voice, the cue) is thrown
+// away. Hands-free, the detector decides where speech starts and stops; push
+// to talk, Enter does. Either way it draws the input level as it goes, so a
+// microphone that does not hear you shows at once.
 type mic struct {
-	opts  recordOpts
-	det   *detector
-	keys  *bufio.Reader
-	meter bool
+	opts   recordOpts
+	det    *detector
+	keys   *bufio.Reader
+	meter  bool
+	cmd    *exec.Cmd
+	frames chan []byte
+	ended  chan struct{} // closed when the microphone stops
+	err    error         // why it stopped
 }
 
-func newMic(o recordOpts, keys *bufio.Reader) *mic {
-	return &mic{opts: o, det: newDetector(o), keys: keys, meter: styled(os.Stderr)}
+func newMic(ctx context.Context, o recordOpts, keys *bufio.Reader) (*mic, error) {
+	cmd, out, err := openMic(ctx, o.device)
+	if err != nil {
+		return nil, err
+	}
+	m := &mic{opts: o, det: newDetector(o), keys: keys, meter: styled(os.Stderr), cmd: cmd,
+		frames: make(chan []byte, 2*framesPerSec), ended: make(chan struct{})}
+	go func() {
+		for {
+			f := make([]byte, frameBytes)
+			if _, err := io.ReadFull(out, f); err != nil {
+				m.err = err
+				close(m.ended)
+				return
+			}
+			select {
+			case m.frames <- f:
+			default: // nobody is recording and the buffer is full: this frame goes
+			}
+		}
+	}()
+	return m, nil
 }
 
-// openMic starts sox reading the default microphone as raw 16 kHz mono PCM,
-// in small buffers so each frame arrives as it is spoken.
-func openMic(ctx context.Context) (*exec.Cmd, io.ReadCloser, error) {
-	cmd := exec.CommandContext(ctx, "rec", "-q", "-V1", "--buffer", strconv.Itoa(2*frameBytes),
-		"-t", "raw", "-r", strconv.Itoa(micRate), "-e", "signed-integer", "-b", "16", "-c", "1", "-")
+func (m *mic) close() { closeMic(m.cmd) }
+
+// openMic starts sox reading a microphone as raw 16 kHz mono PCM, in small
+// buffers so each frame arrives as it is spoken.
+func openMic(ctx context.Context, device string) (*exec.Cmd, io.ReadCloser, error) {
+	raw := []string{"-t", "raw", "-r", strconv.Itoa(micRate), "-e", "signed-integer", "-b", "16", "-c", "1", "-"}
+	args := append([]string{"-q", "-V1", "--buffer", strconv.Itoa(2 * frameBytes)}, raw...)
+	bin := "rec"
+	if device != "" {
+		bin = "sox"
+		args = append([]string{"-q", "-V1", "--buffer", strconv.Itoa(2 * frameBytes), "-t", "coreaudio", device}, raw...)
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, nil, err
 	}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
-		return nil, nil, fmt.Errorf("rec: %w (brew install sox)", err)
+		return nil, nil, fmt.Errorf("%s: %w (brew install sox)", bin, err)
 	}
 	return cmd, out, nil
 }
@@ -127,50 +164,72 @@ func readFrame(ctx context.Context, out io.Reader, frame []byte) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("the microphone stopped (%v); check System Settings › Privacy & Security › Microphone", err)
+		return micStopped(err)
 	}
 	return nil
 }
 
+func micStopped(err error) error {
+	return fmt.Errorf("the microphone stopped (%v); check System Settings › Privacy & Security › Microphone, and the input device", err)
+}
+
+// next returns the next frame, or why there is none.
+func (m *mic) next(ctx context.Context, stop <-chan struct{}) ([]byte, bool, error) {
+	select {
+	case f := <-m.frames:
+		return f, false, nil
+	case <-m.ended:
+		return nil, false, micStopped(m.err)
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	case <-stop:
+		return nil, true, nil
+	}
+}
+
+// discard throws away what the microphone heard while nobody recorded.
+func (m *mic) discard() {
+	for {
+		select {
+		case <-m.frames:
+		default:
+			return
+		}
+	}
+}
+
 // record captures one utterance into path as a 16 kHz mono WAV file.
 func (m *mic) record(ctx context.Context, path string) error {
+	var stop chan struct{}
 	if m.opts.ptt {
 		if _, err := m.keys.ReadString('\n'); err != nil {
 			return err
 		}
+		stop = make(chan struct{})
+		go func() { m.keys.ReadString('\n'); close(stop) }()
 	} else if !m.meter {
 		fmt.Fprintln(os.Stderr, "listening…")
 	}
-	cmd, out, err := openMic(ctx)
-	if err != nil {
-		return err
-	}
-	defer closeMic(cmd)
-	var stop chan struct{}
-	if m.opts.ptt {
-		stop = make(chan struct{})
-		go func() { m.keys.ReadString('\n'); close(stop) }()
-	}
+	m.discard()
+	m.det.reset()
 
-	frame := make([]byte, frameBytes)
 	var pre [][]byte // the latest frames before speech began
 	var pcm []byte
 	speaking := m.opts.ptt
 	var peak float64
 	for n := 1; ; n++ {
-		if err := readFrame(ctx, out, frame); err != nil {
+		frame, stopped, err := m.next(ctx, stop)
+		if err != nil {
 			return err
+		}
+		if stopped {
+			return m.write(path, pcm)
 		}
 		rms := frameRMS(frame)
 		peak = max(peak, rms)
 		label, threshold := "● recording, Enter to send", 0.0
 		if m.opts.ptt {
 			pcm = append(pcm, frame...)
-			select {
-			case <-stop:
-				return m.write(path, pcm)
-			default:
-			}
 			if len(pcm) >= m.opts.max*micRate*2 {
 				return m.write(path, pcm)
 			}
@@ -179,7 +238,7 @@ func (m *mic) record(ctx context.Context, path string) error {
 			if speaking {
 				pcm = append(pcm, frame...)
 			} else {
-				pre = append(pre, append([]byte(nil), frame...))
+				pre = append(pre, frame)
 				if len(pre) > preFrames+startFrames {
 					pre = pre[1:]
 				}

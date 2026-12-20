@@ -1,0 +1,18 @@
+local-voice
+Copyright (c) 2026 Sadri Shehu, MIT License (see LICENSE)
+
+This repository includes code adapted from other projects:
+
+cmd/voice/shqip_tts.py adapts lexo.py of Llafazani – Kokoro shqip
+(https://huggingface.co/llafazani/kokoro-shqip), Copyright 2026 Llafazani
+(https://llafazani.com), licensed under the Apache License, Version 2.0 (see
+LICENSES/Apache-2.0.txt). Changed: the model calls go to the ONNX export with
+onnxruntime instead of PyTorch, and the reading is served over HTTP.
+
+scripts/hf-whisper-to-ggml.py follows models/convert-h5-to-ggml.py of whisper.cpp
+(https://github.com/ggml-org/whisper.cpp), Copyright (c) 2023-2026 The ggml
+authors, MIT License. Changed: the weights are read with safetensors and numpy
+instead of transformers and PyTorch.
+
+The models voice uses are downloaded by setup.sh, not included here, and keep
+their own licenses: see "License" in README.md.

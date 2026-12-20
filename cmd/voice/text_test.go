@@ -66,7 +66,7 @@ func TestSpeakable(t *testing.T) {
 		"Go to https://example.com/x now":     "Go to a link now",
 		"plain   text\nhere":                  "plain text here",
 	} {
-		if got := speakable(in); got != want {
+		if got := speakable(in, "a link"); got != want {
 			t.Errorf("speakable(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -86,15 +86,32 @@ func TestCleanTranscript(t *testing.T) {
 }
 
 func TestIsGoodbye(t *testing.T) {
-	for _, s := range []string{"Goodbye.", "bye bye!", " Stop.", "That's all."} {
-		if !isGoodbye(s) {
-			t.Errorf("isGoodbye(%q) = false", s)
+	for lang, said := range map[string][]string{
+		"en": {"Goodbye.", "bye bye!", " Stop.", "That's all."},
+		"sq": {"Mirupafshim.", "Mirë u pafshim!", "Natën e mirë.", "Kaq."},
+	} {
+		for _, s := range said {
+			if !languageFor(lang).isGoodbye(s) {
+				t.Errorf("%s: isGoodbye(%q) = false", lang, s)
+			}
 		}
 	}
 	for _, s := range []string{"Stop the music for a second.", "Say goodbye to Anna."} {
-		if isGoodbye(s) {
+		if languageFor("en").isGoodbye(s) {
 			t.Errorf("isGoodbye(%q) = true", s)
 		}
+	}
+	if languageFor("sq").isGoodbye("Mirupafshim nesër, por tani më trego diçka.") {
+		t.Error("a sentence that only starts with a goodbye ended the conversation")
+	}
+}
+
+func TestLanguageFor(t *testing.T) {
+	if l := languageFor("sq"); l.tts != kokoroShqip || l.whisper != "sq" || l.llm != "gemma4:12b" {
+		t.Errorf("sq = %+v", l)
+	}
+	if l := languageFor("de"); l.whisper != "de" || l.tts != "phonon" {
+		t.Errorf("a language without settings of its own should be heard in it and spoken as English: %+v", l)
 	}
 }
 
