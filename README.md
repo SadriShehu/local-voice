@@ -1,0 +1,126 @@
+# local-voice
+
+Talk with a language model on your own Mac, out loud, with nothing leaving the machine.
+
+```
+you speak ──► Whisper ──► Qwen ──► Phonon ──► you hear
+            whisper.cpp   Ollama    Ollama
+```
+
+[Whisper](https://github.com/ggml-org/whisper.cpp) turns your speech into text,
+[Qwen](https://ollama.com/library/qwen3.5) writes the answer, and
+[Phonon](https://ollama.com/library/phonon), Ollama's speech model, reads it out. The
+answer is spoken sentence by sentence while Qwen is still writing, so you hear the
+first words about a second after you stop talking.
+
+```sh
+voice chat                       # talk, hands-free; say "goodbye" to stop
+voice ask "what is a monad?"     # type a question, hear the answer
+voice say "Dinner is ready."     # read text aloud (or pipe it in)
+voice listen --copy              # dictate: record, print, copy to the clipboard
+voice transcribe meeting.m4a     # transcribe audio or video files
+```
+
+## Requirements
+
+- An Apple silicon Mac. Ollama runs its speech models only on Apple silicon so far.
+- 16 GB of memory is enough: everything loaded takes about 9 GB (see below).
+- [Ollama](https://ollama.com/download) 0.40.11 or later, running.
+- [Homebrew](https://brew.sh) and [Go](https://go.dev/dl/) 1.22 or later.
+
+## Install
+
+```sh
+git clone https://github.com/sadrishehu/local-voice
+cd local-voice
+./setup.sh
+```
+
+`setup.sh` installs whisper.cpp, sox and ffmpeg with Homebrew, pulls `qwen3.5:9b` and
+`phonon` into Ollama, downloads the Whisper model to `~/.local/share/whisper` (checking
+its checksum), installs `voice` with `go install`, and runs `voice doctor` to confirm
+every piece is in place. Running it again skips what is already there.
+
+The first time you run `voice chat` or `voice listen`, macOS asks to let your terminal
+use the microphone.
+
+## Talking
+
+`voice chat` plays a short sound when it is your turn. Speak, then pause: a pause of
+1.2 seconds sends what you said. The reply is printed as it is spoken. Say "goodbye",
+or press Ctrl-C, to stop.
+
+| Flag | Default | |
+|---|---|---|
+| `-ptt` | off | push to talk: Enter starts recording, Enter sends it. Good in a noisy room |
+| `-threshold` | `2` | how loud, in percent, counts as speech. Raise it if listening never ends |
+| `-pause` | `1.2` | seconds of quiet that end what you say |
+| `-voice` | the default | the voice to speak with; `voice voices` lists all 38 |
+| `-llm` | `qwen3.5:9b` | any chat model in Ollama |
+| `-lang` | `en` | the language you speak, or `auto` |
+| `-v` | off | print how long hearing and the first word took |
+
+Each flag has an environment variable too, for a setting you always want:
+`VOICE_LLM`, `VOICE_TTS`, `VOICE_VOICE`, `VOICE_LANG`, `VOICE_WHISPER_MODEL`.
+`voice COMMAND -h` lists a command's flags.
+
+## Why these models, for 16 GB
+
+| Piece | Model | Download | In memory | Speed on an M2 Pro |
+|---|---|---|---|---|
+| Hearing | Whisper large-v3-turbo, 8-bit | 834 MB | about 1 GB | a 6-second clip in 0.8 s |
+| Thinking | Qwen 3.5 9B, NVFP4 on MLX | 7.6 GB | 7.7 GB | about 30 tokens a second, all on the GPU |
+| Speaking | Phonon 31M | 112 MB | under 0.2 GB | a sentence in 0.15 s |
+
+- **Whisper large-v3-turbo** is close to large-v3 in accuracy at several times the
+  speed. The 8-bit file is half the size of the full one, with no loss of accuracy you would notice.
+  `voice chat` keeps it loaded in a `whisper-server` for the length of the conversation.
+- **Qwen 3.5 9B** is the largest Qwen that leaves room for the rest on 16 GB. Thinking
+  is turned off, so it starts answering at once, and the context window is capped at
+  8,192 tokens, which keeps the memory it needs for a conversation small.
+- **Phonon** is the speech model Ollama ships. It is small enough that speaking never
+  holds up the conversation.
+
+Short on memory, or want faster replies? A smaller Qwen roughly halves the memory and
+doubles the speed, for somewhat plainer answers:
+
+```sh
+ollama pull qwen3.5:4b
+VOICE_LLM=qwen3.5:4b voice chat
+```
+
+## Languages
+
+Whisper understands about 99 languages (`-lang auto`, or the language's code), and
+Qwen answers in most of them. The default Phonon model speaks English only. Ollama
+also has Phonon models for French, German, Spanish and Portuguese, and a multilingual
+one (`phonon:multilingual`), but those are licensed for noncommercial use only
+(CC BY-NC 4.0).
+
+## Privacy
+
+Audio is recorded to a temporary file, transcribed on your Mac and deleted. The only
+network traffic is downloading the models during setup, and Ollama's own update checks.
+
+## Troubleshooting
+
+Run `voice doctor` first: it lists anything missing and the command that fixes it.
+
+- **"listening…" never ends.** The room is louder than the threshold: raise it
+  (`-threshold 4`), or use `-ptt`.
+- **Nothing is recorded.** Allow your terminal app in System Settings › Privacy &
+  Security › Microphone, and check the input device in System Settings › Sound.
+- **The first answer is slow.** The first request after loading compiles the model for
+  the GPU; replies after it are quick. `voice chat` loads the model while Whisper starts.
+
+## Development
+
+```sh
+go test ./...          # includes an end-to-end test: Phonon speaks, Whisper hears it back
+go test -short ./...   # unit tests only
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE). The models have their own licenses: Whisper is MIT,
+Qwen 3.5 is Apache 2.0, and Phonon 31M is Apache 2.0.
