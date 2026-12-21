@@ -29,14 +29,16 @@ H10 = 240                                        # 10 ms frames
 NATURAL = 0.78                                   # the model's speed that sounds natural (Llafazani's 1.0)...
 VOICE_PACE = {"agon": 1.154, "dardan": 1.168}    # ...times this for each voice: the same pace for both voices
 # Women's voices. Kokoro shqip has two voices, both men's. It was trained from Kokoro-82M (Apache 2.0) and reads
-# Albanian with that model's voices too, and a voice of Kokoro-82M mixed with 30% of Dardan keeps its own sound
-# and takes Dardan's Albanian: on the 70 lines of a children's space game Whisper misheard 28-30% of their words,
-# against 35-38% unmixed and 23% for Agon. setup.sh --shqip downloads the three into kokoro-82m/ beside the model.
+# Albanian with that model's voices too, and a voice of Kokoro-82M mixed with Dardan keeps its own sound and takes
+# Dardan's Albanian: on the 70 lines of a children's space game Whisper misheard 28-30% of their words with 30% of
+# Dardan, against 35-38% unmixed and 23% for Agon. Heart takes half of Dardan, which reads Albanian better still
+# (19% against 24% at 70/30, both raised to the same pitch) and wants -pitch to sound a woman's: it is the voice
+# for children, with -pitch 7 -range 1.8. setup.sh --shqip downloads the three into kokoro-82m/ beside the model.
 BORROWED = "kokoro-82m"
 MIXES = {                     # name: (voice of Kokoro-82M, its share, the pace that matches Agon's)
     "isabella": ("bf_isabella", 0.7, 1.031),
     "alice": ("bf_alice", 0.7, 1.042),
-    "heart": ("af_heart", 0.7, 0.946),
+    "heart": ("af_heart", 0.5, 1.063),
 }
 GHOST, GHOST_LONG = "Sot.", "Ishte një ditë e zakonshme."
 PUNCT = set(",.;:!?—…")

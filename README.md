@@ -152,17 +152,21 @@ How they compare with the English set, measured on this Mac:
 Kokoro shqip's two voices are both men's, and no women's Albanian voice is published
 under an open license. Kokoro shqip was trained from
 [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0), though, and reads
-Albanian with that model's voices too. Mixed with 30% of Dardan, a voice of Kokoro-82M
-keeps its own sound and takes Dardan's Albanian. Whisper misheard these shares of the
-words in the 70 lines of a children's space game:
+Albanian with that model's voices too. Mixed with Dardan, a voice of Kokoro-82M keeps
+its own sound and takes Dardan's Albanian. Whisper misheard these shares of the words in
+the 70 lines of a children's space game:
 
 | Voice | From Kokoro-82M | Words misheard | Pitch |
 |---|---|---|---|
 | `agon` | (Kokoro shqip's own) | 23% | 143 Hz |
 | `isabella` | `bf_isabella`, 70% | 28% | 186 Hz |
-| `heart` | `af_heart`, 70% | 28% | 180 Hz |
 | `alice` | `bf_alice`, 70% | 30% | 195 Hz |
+| `heart` | `af_heart`, 50% | 21%, as below | 259 Hz, as below |
 | | the same voices unmixed | 35–38% | 194–220 Hz |
+
+`heart` takes half of Dardan, so it reads Albanian better (at the same pitch, 19% of words
+misheard, against 24% with 30% of Dardan), but by itself it sounds lower than a woman's
+voice: it is meant for `-pitch` (see [below](#a-livelier-voice-for-children)).
 
 Short lines, such as a name alone, are hard for Whisper, so these shares are high for
 every voice: compare them with each other. The voices were not trained on Albanian, so
@@ -203,21 +207,22 @@ do not. With the Albanian voices, `-pitch` raises the voice by some semitones an
 the melody the model hands its vocoder, so the voice and its words stay as they are.
 
 ```sh
-voice clips -lang sq -voice heart -pitch 6 -range 1.8 -o public/audio/sq lines.json
+voice clips -lang sq -voice heart -pitch 7 -range 1.8 -speed 0.9 -o public/audio/sq lines.json
 ```
 
 Measured on the clips of a children's game, against a voice made for it with ElevenLabs:
 
-| | Pitch | Range of pitch | Words misheard |
-|---|---|---|---|
-| ElevenLabs, a children's voice | 245–290 Hz | 10–12 semitones | |
-| `heart` | 180 Hz | 6.6 semitones | 28% |
-| `heart -pitch 6 -range 1.8` | 253 Hz | 11.3 semitones | 23% |
-| `isabella -pitch 6 -range 1.8` | 264 Hz | 10.9 semitones | 29% |
+| | Pitch | Range of pitch | Pace | Words misheard |
+|---|---|---|---|---|
+| ElevenLabs, a children's voice | 245–290 Hz | 10–12 semitones | 3.9–4.3 syllables a second | |
+| `isabella` | 186 Hz | 5.7 semitones | | 28% |
+| `isabella -pitch 6 -range 1.8` | 264 Hz | 10.9 semitones | | 29% |
+| `heart -pitch 7 -range 1.8 -speed 0.9` | 259 Hz | 10.6 semitones | 4.2 syllables a second | 21% |
 
-Further than that, such as `-pitch 8` or `-range 2.1`, the words begin to blur. `voice say`
-takes the same flags, to try a setting: `voice say -lang sq -voice heart -pitch 6 -range
-1.8 "Bravo, ia dole!"`. Ollama's voices speak as they are.
+Further than that, such as `-pitch 8` or `-range 2.1` on a voice with 30% of Dardan, the
+words begin to blur. `voice say` takes the same flags, to try a setting: `voice say -lang sq
+-voice heart -pitch 7 -range 1.8 -speed 0.9 "Bravo, ia dole!"`. Ollama's voices speak as
+they are.
 
 The voices are Apache 2.0 (Phonon 31M, Kokoro shqip, Kokoro-82M), so the clips can go
 into a game you sell. Phonon's French, German, Spanish and Portuguese models, and
