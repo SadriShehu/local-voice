@@ -193,8 +193,31 @@ file of lines with a key, a tab and the text. Every clip is cut to the words, wi
 of quiet on each side (`-pad`), and brought to the same loudness, -17 LUFS (`-loudness`),
 with its plosives limited so that no peak goes over -1 dBFS. It writes MP3 at 44.1 kHz
 and 64 kb/s by default (`-format mp3|m4a|wav`, `-rate`, `-bitrate`). Clips that exist are
-skipped, so a run that stopped can carry on; `-force` writes them again. `-speed 0.85`
-speaks more slowly, with the Albanian voices; Ollama's speak at one speed.
+skipped, so a run that stopped can carry on; `-force` writes them again.
+
+### A livelier voice, for children
+
+People speak to small children high and sing-song, and voices made for reading aloud
+do not. With the Albanian voices, `-pitch` raises the voice by some semitones and
+`-range` widens how far it rises and falls, and `-speed 0.85` slows it down. They change
+the melody the model hands its vocoder, so the voice and its words stay as they are.
+
+```sh
+voice clips -lang sq -voice heart -pitch 6 -range 1.8 -o public/audio/sq lines.json
+```
+
+Measured on the clips of a children's game, against a voice made for it with ElevenLabs:
+
+| | Pitch | Range of pitch | Words misheard |
+|---|---|---|---|
+| ElevenLabs, a children's voice | 245–290 Hz | 10–12 semitones | |
+| `heart` | 180 Hz | 6.6 semitones | 28% |
+| `heart -pitch 6 -range 1.8` | 253 Hz | 11.3 semitones | 23% |
+| `isabella -pitch 6 -range 1.8` | 264 Hz | 10.9 semitones | 29% |
+
+Further than that, such as `-pitch 8` or `-range 2.1`, the words begin to blur. `voice say`
+takes the same flags, to try a setting: `voice say -lang sq -voice heart -pitch 6 -range
+1.8 "Bravo, ia dole!"`. Ollama's voices speak as they are.
 
 The voices are Apache 2.0 (Phonon 31M, Kokoro shqip, Kokoro-82M), so the clips can go
 into a game you sell. Phonon's French, German, Spanish and Portuguese models, and

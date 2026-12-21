@@ -183,13 +183,19 @@ func (o *ollama) load(ctx context.Context, model string, numCtx int, system stri
 const maxSpeechInput = 4096
 
 // speech synthesizes text into raw PCM: 16-bit little-endian, mono, 24 kHz.
-func (o *ollama) speech(ctx context.Context, model, voice, text string, speed float64) ([]byte, error) {
+func (o *ollama) speech(ctx context.Context, model, voice, text string, d delivery) ([]byte, error) {
 	body := map[string]any{"model": model, "input": text, "response_format": "pcm"}
 	if voice != "" {
 		body["voice"] = voice
 	}
-	if speed != 0 && speed != 1 {
-		body["speed"] = speed
+	if d.speed != 0 && d.speed != 1 {
+		body["speed"] = d.speed
+	}
+	if d.pitch != 0 {
+		body["pitch"] = d.pitch
+	}
+	if d.pitchRange != 0 && d.pitchRange != 1 {
+		body["pitch_range"] = d.pitchRange
 	}
 	resp, err := o.post(ctx, "/v1/audio/speech", body)
 	if err != nil {

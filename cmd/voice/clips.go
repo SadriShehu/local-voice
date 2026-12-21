@@ -129,7 +129,6 @@ Flags:
 	rate := fs.Int("rate", 44100, "the sample rate of mp3 and m4a clips")
 	bitrate := fs.String("bitrate", "64k", "the bit rate of mp3 and m4a clips")
 	loudness := fs.Float64("loudness", -17, "the loudness of every clip, in LUFS; 0 keeps the voice's own")
-	speed := fs.Float64("speed", 1, "speaking speed, such as 0.85 for slower (the Albanian voice; Ollama speaks at 1 only)")
 	pad := fs.Duration("pad", 50*time.Millisecond, "the silence kept before and after the words")
 	force := fs.Bool("force", false, "write clips that exist again")
 	if err := cfg.parse(fs, args); err != nil {
@@ -179,7 +178,6 @@ Flags:
 		return err
 	}
 	defer voice.close()
-	voice.speed = *speed
 
 	quieter := 0
 	for i, c := range todo {
@@ -211,7 +209,7 @@ Flags:
 	return nil
 }
 
-// clip speaks text whole, however long, at the speed set on s.
+// clip speaks text whole, however long.
 func (s *speech) clip(ctx context.Context, text string) ([]byte, error) {
 	var pcm []byte
 	for _, part := range chunks(speakable(text, s.link), maxSpeechInput) {

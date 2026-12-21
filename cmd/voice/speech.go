@@ -21,12 +21,20 @@ type speech struct {
 	client       *ollama
 	model, voice string
 	link         string
-	speed        float64 // 0 or 1 is the voice's own pace
+	delivery     delivery
 	server       *server
 }
 
+// delivery is how a voice speaks. The zero value, like speed 1, pitch 0 and
+// pitch range 1, is the voice as it is. Only the Albanian voices take it.
+type delivery struct {
+	speed      float64 // 0.85 is slower
+	pitch      float64 // semitones higher
+	pitchRange float64 // how far the voice rises and falls, as a share of its own
+}
+
 func startSpeech(ctx context.Context, cfg *config) (*speech, error) {
-	s := &speech{client: newOllama(), model: cfg.tts, voice: cfg.voice, link: cfg.language.link}
+	s := &speech{client: newOllama(), model: cfg.tts, voice: cfg.voice, link: cfg.language.link, delivery: cfg.delivery}
 	if cfg.tts == kokoroShqip {
 		srv, err := startShqip(ctx)
 		if err != nil {
@@ -39,7 +47,7 @@ func startSpeech(ctx context.Context, cfg *config) (*speech, error) {
 }
 
 func (s *speech) synth(ctx context.Context, text string) ([]byte, error) {
-	return s.client.speech(ctx, s.model, s.voice, text, s.speed)
+	return s.client.speech(ctx, s.model, s.voice, text, s.delivery)
 }
 
 func (s *speech) close() { s.server.close() }

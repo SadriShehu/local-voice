@@ -35,7 +35,7 @@ func TestSpeakAndHear(t *testing.T) {
 	}
 
 	const said = "The quick brown fox jumps over the lazy dog."
-	pcm, err := o.speech(ctx, "phonon", "", said, 1)
+	pcm, err := o.speech(ctx, "phonon", "", said, delivery{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,8 @@
     python -I shqip_tts.py --model-dir ~/.local/share/local-voice/kokoro-shqip --port 8790
 
 POST /v1/audio/speech takes {"input": "...", "voice": "agon" | "dardan" | ..., "response_format": "pcm" | "wav",
-"speed": 1.0} and answers with 16-bit mono audio at 24 kHz, as Ollama does. voice starts this server for an
+"speed": 1.0, "pitch": 0, "pitch_range": 1} and answers with 16-bit mono audio at 24 kHz, as Ollama does (pitch, in
+semitones, and pitch_range, a share of the voice's own rise and fall, shape its melody: see shape_pitch). voice starts this server for an
 Albanian conversation; it needs only numpy and onnxruntime.
 
 The reading itself (the ghost words, one voice style for the whole text, the pauses, the levels evened out) is
@@ -43,6 +44,24 @@ PAUSE_PUNCT = set(";:…")                         # punctuation where the model
 VOWELS = set("aɛəiouyeɑɔæɪʊ")
 SONORANTS = "lmnɲrɾjvwɰʎɫ"
 PUNCT_OFFSET = 0.03                              # seconds added to the pause at ; :
+VOICED_HZ = 10                                   # the vocoder hears F0 at or under this as unvoiced
+
+
+def shape_pitch(F0, lift=0.0, spread=1.0):
+    """The model's pitch curve raised by lift semitones, its rise and fall widened by spread around its median.
+
+    The text model hands the decoder its pitch curve (F0, in Hz); the decoder takes the sounds of the words from
+    its other inputs, so a new curve changes the melody and leaves the voice and the words as they are. Speech to
+    a small child is high and sing-song: the voices read at about half its range of pitch."""
+    if lift == 0 and spread == 1:
+        return F0
+    F0 = F0.copy()
+    v = F0 > VOICED_HZ
+    if v.any():
+        lf = np.log(F0[v])
+        c = np.median(lf)
+        F0[v] = np.clip(np.exp(c + (lf - c) * spread + lift * np.log(2) / 12), 50, 800)
+    return F0
 LONG_REF, LONG_EXP = 150, 0.11                   # long sentences slowed to the pace of ordinary ones
 MAX_INPUT = 4096                                 # characters in one request, as Ollama
 
@@ -128,7 +147,7 @@ class Reader:
     def tokens(self, t):
         return [p for p in self.phonemes(t) if p in self.vocab] if t else []
 
-    def say(self, ph, style, speed, fast=(), pause=0.0, stops=(), stop_pause=0.0):
+    def say(self, ph, style, speed, fast=(), pause=0.0, stops=(), stop_pause=0.0, lift=0.0, spread=1.0):
         """One model call: audio, start sample of every token, tokens."""
         P = [p for p in ph if p in self.vocab]
         ids = [self.vocab[p] for p in P]
@@ -157,15 +176,15 @@ class Reader:
             "min_frames": np.array([mins], dtype=np.int64),
             "pitch": np.array([1.0], dtype=np.float32),
         })
-        a = self.decoder.run(None, {"asr": asr, "F0": F0, "N": N, "style": st,
+        a = self.decoder.run(None, {"asr": asr, "F0": shape_pitch(F0, lift, spread), "N": N, "style": st,
                                     "valid": np.array([float(asr.shape[-1])], dtype=np.float32)})[0]
         a = a.astype(np.float32).reshape(-1)
         d = d.astype(np.float64)
         b = np.concatenate([[0.0], np.cumsum(d)]) * (len(a) / max(1.0, d.sum()))
         return a, b, P
 
-    def read(self, text, voice="agon", speed=1.0, pause=0.30, punct_pause=0.20):
-        """Albanian text -> float32 audio at 24 kHz."""
+    def read(self, text, voice="agon", speed=1.0, pause=0.30, punct_pause=0.20, lift=0.0, spread=1.0):
+        """Albanian text -> float32 audio at 24 kHz. lift and spread shape the melody: see shape_pitch."""
         speed = speed * NATURAL * self.pace[voice]
         B = self.blocks(text)
         if not B:
@@ -195,7 +214,8 @@ class Reader:
             P0 = [p for p in ph if p in self.vocab]
             d0 = npre + (1 if pre else 0)
             stops = [k for k in range(d0, min(len(P0), d0 + nbody) - 1) if P0[k] in ".!?"]
-            a, b, P = self.say(ph, style, speed * length_pace(len(P0)), fast, ppause, stops, pause + PUNCT_OFFSET)
+            a, b, P = self.say(ph, style, speed * length_pace(len(P0)), fast, ppause, stops, pause + PUNCT_OFFSET,
+                               lift, spread)
             db = levels(a)
             ref = np.percentile(db, 95)
             start, end = 0, len(a)
@@ -275,6 +295,8 @@ def handler(reader):
             voice = (req.get("voice") or "agon").lower()
             fmt = req.get("response_format") or "wav"
             speed = float(req.get("speed") or 1.0)
+            lift = float(req.get("pitch") or 0.0)
+            spread = float(req.get("pitch_range") or 1.0)
             if not text.strip():
                 return self.fail(400, "input is empty")
             if len(text) > MAX_INPUT:
@@ -287,8 +309,12 @@ def handler(reader):
                 return self.fail(400, "response_format must be pcm or wav")
             if not 0.5 <= speed <= 2.0:
                 return self.fail(400, "speed must be between 0.5 and 2")
+            if not -12 <= lift <= 12:
+                return self.fail(400, "pitch must be between -12 and 12 semitones")
+            if not 0.25 <= spread <= 3.0:
+                return self.fail(400, "pitch_range must be between 0.25 and 3")
             try:
-                audio = reader.read(text, voice, speed)
+                audio = reader.read(text, voice, speed, lift=lift, spread=spread)
             except Exception as e:  # a reply, not a dead server
                 return self.fail(500, "could not read the text: %s" % e)
             if fmt == "pcm":

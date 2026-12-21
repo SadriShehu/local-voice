@@ -53,6 +53,7 @@ type config struct {
 	numCtx                              int
 	verbose                             bool
 	language                            language
+	delivery                            delivery
 }
 
 func env(key, def string) string {
@@ -71,6 +72,9 @@ func (c *config) flags(fs *flag.FlagSet, llm, tts, stt bool) {
 	if tts {
 		fs.StringVar(&c.tts, "tts", os.Getenv("VOICE_TTS"), "speech model: one in Ollama, or kokoro-shqip (default: the language's)")
 		fs.StringVar(&c.voice, "voice", os.Getenv("VOICE_VOICE"), `voice to speak with ("voice voices" lists them)`)
+		fs.Float64Var(&c.delivery.speed, "speed", 1, "speaking speed, such as 0.85 for slower (Albanian voices)")
+		fs.Float64Var(&c.delivery.pitch, "pitch", 0, "semitones to raise the voice by, such as 6 (Albanian voices)")
+		fs.Float64Var(&c.delivery.pitchRange, "range", 1, "how far the voice rises and falls: 2 is twice its own, for a lively voice (Albanian voices)")
 	}
 	if stt {
 		fs.StringVar(&c.whisperModel, "whisper-model", os.Getenv("VOICE_WHISPER_MODEL"), "whisper.cpp model file (default: the language's)")
@@ -96,6 +100,9 @@ func (c *config) parse(fs *flag.FlagSet, args []string) error {
 	}
 	if c.whisperModel == "" {
 		c.whisperModel = whisperModelFor(c.language)
+	}
+	if c.tts != kokoroShqip && c.delivery != (delivery{speed: 1, pitchRange: 1}) && c.delivery != (delivery{}) {
+		return errors.New("-speed, -pitch and -range work with the Albanian voices (-lang sq) only; Ollama's speak as they are")
 	}
 	return nil
 }

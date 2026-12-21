@@ -159,3 +159,26 @@ func TestTrimSilence(t *testing.T) {
 		t.Errorf("all silence: kept %d of %d bytes, want all of it", len(got), len(silence))
 	}
 }
+
+func TestDeliveryNeedsTheAlbanianVoice(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		ok   bool
+	}{
+		{[]string{"-lang", "sq", "-pitch", "6", "-range", "1.8", "-speed", "0.9"}, true},
+		{[]string{"-lang", "en"}, true},
+		{[]string{"-lang", "en", "-speed", "1"}, true},
+		{[]string{"-lang", "en", "-pitch", "6"}, false},
+		{[]string{"-lang", "en", "-range", "2"}, false},
+		{[]string{"-lang", "en", "-speed", "0.9"}, false},
+		{[]string{"-lang", "en", "-tts", "kokoro-shqip", "-pitch", "6"}, true},
+	} {
+		cfg := &config{}
+		fs := newFlags("test", "")
+		cfg.flags(fs, false, true, false)
+		err := cfg.parse(fs, tc.args)
+		if (err == nil) != tc.ok {
+			t.Errorf("%v: error %v, want ok %v", tc.args, err, tc.ok)
+		}
+	}
+}
