@@ -93,6 +93,17 @@ if [ "$SHQIP" = 1 ]; then
 		53cae67a6cdded831f07486a472c4b9cab3633f3c741ab050cf99fc709982b67 onnx/llafazani_decoder.onnx
 	EOF
 
+	say "Albanian: three women's voices from Kokoro-82M (Apache 2.0), which the voice mixes with Dardan"
+	rev=1939ad2a8e416c0acfeecc08a694d14ef25f2231
+	while read -r sum name; do
+		fetch "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/$rev/voices/$name.bin" \
+			"$DATA/kokoro-shqip/kokoro-82m/$name.bin" "$sum"
+	done <<-EOF
+		3754352c4aaa46d17f27654ab7518d65b62ad6163a0f55a5f4330c2da2c4e94f bf_isabella
+		08afa6ba24da61ea5e8efa139e5aadc938d83f0a6da5a900adaf763ac1da5573 bf_alice
+		d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b af_heart
+	EOF
+
 	sq_model=$WHISPER_DIR/ggml-large-v3-turbo-sq-q8_0.bin
 	say "Albanian: Whisper turbo fine-tuned for Albanian by Flutra, converted for whisper.cpp"
 	if [ -f "$sq_model" ]; then

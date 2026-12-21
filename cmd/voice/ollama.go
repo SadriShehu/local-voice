@@ -26,6 +26,14 @@ type message struct {
 type ollama struct {
 	base string
 	http *http.Client
+	name string // what errors call it, when it is not Ollama but serves its API
+}
+
+func (o *ollama) label() string {
+	if o.name != "" {
+		return o.name
+	}
+	return "ollama"
 }
 
 func newOllama() *ollama {
@@ -68,24 +76,27 @@ func (o *ollama) post(ctx context.Context, path string, body any) (*http.Respons
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := o.http.Do(req)
 	if err != nil {
+		if o.name != "" {
+			return nil, fmt.Errorf("%s at %s: %w", o.name, o.base, err)
+		}
 		return nil, fmt.Errorf("ollama at %s: %w (is Ollama running?)", o.base, err)
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, apiError(resp)
+		return nil, apiError(o.label(), resp)
 	}
 	return resp, nil
 }
 
 // apiError reads the message out of an error body, in Ollama's own shape
 // ({"error": "..."}) or the OpenAI one ({"error": {"message": "..."}}).
-func apiError(resp *http.Response) error {
+func apiError(name string, resp *http.Response) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var plain struct {
 		Error string `json:"error"`
 	}
 	if json.Unmarshal(raw, &plain) == nil && plain.Error != "" {
-		return fmt.Errorf("ollama: %s", plain.Error)
+		return fmt.Errorf("%s: %s", name, plain.Error)
 	}
 	var openai struct {
 		Error struct {
@@ -93,9 +104,9 @@ func apiError(resp *http.Response) error {
 		} `json:"error"`
 	}
 	if json.Unmarshal(raw, &openai) == nil && openai.Error.Message != "" {
-		return fmt.Errorf("ollama: %s", openai.Error.Message)
+		return fmt.Errorf("%s: %s", name, openai.Error.Message)
 	}
-	return fmt.Errorf("ollama: %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+	return fmt.Errorf("%s: %s: %s", name, resp.Status, strings.TrimSpace(string(raw)))
 }
 
 // chatOptions are sent with every request for the chat model, the warm-up
@@ -172,10 +183,13 @@ func (o *ollama) load(ctx context.Context, model string, numCtx int, system stri
 const maxSpeechInput = 4096
 
 // speech synthesizes text into raw PCM: 16-bit little-endian, mono, 24 kHz.
-func (o *ollama) speech(ctx context.Context, model, voice, text string) ([]byte, error) {
+func (o *ollama) speech(ctx context.Context, model, voice, text string, speed float64) ([]byte, error) {
 	body := map[string]any{"model": model, "input": text, "response_format": "pcm"}
 	if voice != "" {
 		body["voice"] = voice
+	}
+	if speed != 0 && speed != 1 {
+		body["speed"] = speed
 	}
 	resp, err := o.post(ctx, "/v1/audio/speech", body)
 	if err != nil {

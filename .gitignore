@@ -1,3 +1,4 @@
 /voice
 /dist/
 *.wav
+__pycache__/

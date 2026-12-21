@@ -28,6 +28,7 @@ Usage:
   voice say [flags] [TEXT]         speak TEXT, or standard input
   voice listen [flags]             record what you say and print it
   voice transcribe [flags] FILE... transcribe audio or video files
+  voice clips [flags] LINES        speak each line of a script to its own file, for a game or an app
   voice voices                     list the voices of the speech model
   voice mic                        test the microphone: see your level and when speech is heard
   voice doctor                     check that every piece is in place
@@ -123,6 +124,7 @@ func main() {
 		"say":        runSay,
 		"listen":     runListen,
 		"transcribe": runTranscribe,
+		"clips":      runClips,
 		"voices":     runVoices,
 		"mic":        runMic,
 		"doctor":     runDoctor,
@@ -501,7 +503,11 @@ func runVoices(ctx context.Context, args []string) error {
 		return err
 	}
 	if cfg.tts == kokoroShqip {
-		fmt.Println("agon\ndardan")
+		voices, err := shqipVoices(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println(strings.Join(voices, "\n"))
 		return nil
 	}
 	info, ok, err := newOllama().show(ctx, cfg.tts)

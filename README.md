@@ -20,6 +20,7 @@ voice ask "what is a monad?"     # type a question, hear the answer
 voice say "Dinner is ready."     # read text aloud (or pipe it in)
 voice listen --copy              # dictate: record, print, copy to the clipboard
 voice transcribe meeting.m4a     # transcribe audio or video files
+voice clips -o audio lines.json  # speak each line of a script to its own file, for a game or an app
 voice mic                        # test the microphone: your level, and when speech is heard
 voice chat -lang sq              # bisedo në shqip; thuaj "mirupafshim" për të mbyllur
 ```
@@ -126,7 +127,7 @@ voice chat -lang sq    # or export VOICE_LANG=sq to make it the default
 |---|---|---|---|
 | Hearing | [Whisper large-v3-turbo fine-tuned for Albanian](https://huggingface.co/Flutra/whisper-large-v3-turbo-sq-v2), converted for whisper.cpp | about 1 GB | none stated |
 | Thinking | [Gemma 4 12B](https://ollama.com/library/gemma4) | 7.7 GB | Apache 2.0 |
-| Speaking | [Kokoro shqip](https://huggingface.co/llafazani/kokoro-shqip) by Llafazani, voices Agon (default) and Dardan | about 0.4 GB | Apache 2.0 |
+| Speaking | [Kokoro shqip](https://huggingface.co/llafazani/kokoro-shqip) by Llafazani: men's voices Agon (default) and Dardan; women's voices Isabella, Alice and Heart (see below) | about 0.4 GB | Apache 2.0 |
 
 How they compare with the English set, measured on this Mac:
 
@@ -146,6 +147,31 @@ How they compare with the English set, measured on this Mac:
   four times faster than it speaks. voice speaks the answer a sentence at a time, so
   only the first sentence is waited for.
 
+### Women's voices
+
+Kokoro shqip's two voices are both men's, and no women's Albanian voice is published
+under an open license. Kokoro shqip was trained from
+[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0), though, and reads
+Albanian with that model's voices too. Mixed with 30% of Dardan, a voice of Kokoro-82M
+keeps its own sound and takes Dardan's Albanian. Whisper misheard these shares of the
+words in the 70 lines of a children's space game:
+
+| Voice | From Kokoro-82M | Words misheard | Pitch |
+|---|---|---|---|
+| `agon` | (Kokoro shqip's own) | 23% | 143 Hz |
+| `isabella` | `bf_isabella`, 70% | 28% | 186 Hz |
+| `heart` | `af_heart`, 70% | 28% | 180 Hz |
+| `alice` | `bf_alice`, 70% | 30% | 195 Hz |
+| | the same voices unmixed | 35–38% | 194–220 Hz |
+
+Short lines, such as a name alone, are hard for Whisper, so these shares are high for
+every voice: compare them with each other. The voices were not trained on Albanian, so
+let someone who speaks it listen before they go out. `setup.sh --shqip` downloads them.
+
+```sh
+voice say -lang sq -voice isabella "Mirë se erdhe!"
+```
+
 ## Other languages
 
 Whisper understands about 99 languages (`-lang auto`, or the language's code), and
@@ -153,6 +179,26 @@ Qwen answers in most of them. The default Phonon model speaks English only. Olla
 also has Phonon models for French, German, Spanish and Portuguese, and a multilingual
 one (`phonon:multilingual`, with `-tts phonon:multilingual`), but those are licensed
 for noncommercial use only (CC BY-NC 4.0).
+
+## Voice lines for a game or an app
+
+`voice clips` speaks each line of a script to its own file, named by the line's key:
+
+```sh
+voice clips -lang sq -voice isabella -o public/audio/sq lines.json
+```
+
+`lines.json` is a JSON object of key and text (`{"find-cow": "Ku është lopa?"}`), or a
+file of lines with a key, a tab and the text. Every clip is cut to the words, with 50 ms
+of quiet on each side (`-pad`), and brought to the same loudness, -17 LUFS (`-loudness`),
+with its plosives limited so that no peak goes over -1 dBFS. It writes MP3 at 44.1 kHz
+and 64 kb/s by default (`-format mp3|m4a|wav`, `-rate`, `-bitrate`). Clips that exist are
+skipped, so a run that stopped can carry on; `-force` writes them again. `-speed 0.85`
+speaks more slowly, with the Albanian voices; Ollama's speak at one speed.
+
+The voices are Apache 2.0 (Phonon 31M, Kokoro shqip, Kokoro-82M), so the clips can go
+into a game you sell. Phonon's French, German, Spanish and Portuguese models, and
+`phonon:multilingual`, are for noncommercial use only.
 
 ## Privacy
 
@@ -198,6 +244,7 @@ under the Apache License 2.0, and `scripts/hf-whisper-to-ggml.py` follows a whis
 script under MIT: see [NOTICE](NOTICE).
 
 setup.sh downloads the models; they are not part of this repository and keep their own
-licenses. Whisper is MIT; Qwen 3.5, Gemma 4, Phonon 31M and Kokoro shqip are Apache 2.0.
+licenses. Whisper is MIT; Qwen 3.5, Gemma 4, Phonon 31M, Kokoro shqip and Kokoro-82M are
+Apache 2.0.
 The Albanian Whisper fine-tune states no license, so it is downloaded and converted on
 your own Mac and not redistributed.

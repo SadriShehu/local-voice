@@ -3,7 +3,7 @@
 
     python -I shqip_tts.py --model-dir ~/.local/share/local-voice/kokoro-shqip --port 8790
 
-POST /v1/audio/speech takes {"input": "...", "voice": "agon" | "dardan", "response_format": "pcm" | "wav",
+POST /v1/audio/speech takes {"input": "...", "voice": "agon" | "dardan" | ..., "response_format": "pcm" | "wav",
 "speed": 1.0} and answers with 16-bit mono audio at 24 kHz, as Ollama does. voice starts this server for an
 Albanian conversation; it needs only numpy and onnxruntime.
 
@@ -27,6 +27,16 @@ SR = 24000                                       # samples per second of the mod
 H10 = 240                                        # 10 ms frames
 NATURAL = 0.78                                   # the model's speed that sounds natural (Llafazani's 1.0)...
 VOICE_PACE = {"agon": 1.154, "dardan": 1.168}    # ...times this for each voice: the same pace for both voices
+# Women's voices. Kokoro shqip has two voices, both men's. It was trained from Kokoro-82M (Apache 2.0) and reads
+# Albanian with that model's voices too, and a voice of Kokoro-82M mixed with 30% of Dardan keeps its own sound
+# and takes Dardan's Albanian: on the 70 lines of a children's space game Whisper misheard 28-30% of their words,
+# against 35-38% unmixed and 23% for Agon. setup.sh --shqip downloads the three into kokoro-82m/ beside the model.
+BORROWED = "kokoro-82m"
+MIXES = {                     # name: (voice of Kokoro-82M, its share, the pace that matches Agon's)
+    "isabella": ("bf_isabella", 0.7, 1.031),
+    "alice": ("bf_alice", 0.7, 1.042),
+    "heart": ("af_heart", 0.7, 0.946),
+}
 GHOST, GHOST_LONG = "Sot.", "Ishte një ditë e zakonshme."
 PUNCT = set(",.;:!?—…")
 PAUSE_PUNCT = set(";:…")                         # punctuation where the model itself makes the pause
@@ -76,6 +86,12 @@ def trim(w):
     return w
 
 
+def voices(model_dir):
+    """The voices there are: Kokoro shqip's own, then the mixes whose voice of Kokoro-82M is downloaded."""
+    return list(VOICE_PACE) + [n for n, (source, _, _) in MIXES.items()
+                               if os.path.isfile(os.path.join(model_dir, BORROWED, source + ".bin"))]
+
+
 class Reader:
     def __init__(self, model_dir, threads=0):
         sys.path.insert(0, model_dir)            # albanian_text and albanian_g2p come with the model
@@ -92,6 +108,12 @@ class Reader:
         with open(os.path.join(onnx, "vocab.json"), encoding="utf-8") as f:
             self.vocab = json.load(f)
         self.packs = {v: np.load(os.path.join(onnx, v + ".npy")).astype(np.float32) for v in VOICE_PACE}
+        self.pace = dict(VOICE_PACE)
+        for name in voices(model_dir)[len(VOICE_PACE):]:
+            source, share, pace = MIXES[name]
+            pack = np.fromfile(os.path.join(model_dir, BORROWED, source + ".bin"), dtype="<f4").reshape(-1, 1, 256)
+            self.packs[name] = (share * pack[:510] + (1 - share) * self.packs["dardan"]).astype(np.float32)
+            self.pace[name] = pace
 
     def blocks(self, text):
         """Text -> [(sentence, end_of_paragraph)]. One paragraph per line."""
@@ -144,7 +166,7 @@ class Reader:
 
     def read(self, text, voice="agon", speed=1.0, pause=0.30, punct_pause=0.20):
         """Albanian text -> float32 audio at 24 kHz."""
-        speed = speed * NATURAL * VOICE_PACE[voice]
+        speed = speed * NATURAL * self.pace[voice]
         B = self.blocks(text)
         if not B:
             return np.zeros(SR // 10, np.float32)
@@ -259,8 +281,8 @@ def handler(reader):
                 return self.fail(400, "input is longer than %d characters" % MAX_INPUT)
             if voice in ("default", ""):
                 voice = "agon"
-            if voice not in VOICE_PACE:
-                return self.fail(400, 'voice "%s" not found; available voices: %s' % (voice, ", ".join(VOICE_PACE)))
+            if voice not in reader.packs:
+                return self.fail(400, 'voice "%s" not found; available voices: %s' % (voice, ", ".join(reader.packs)))
             if fmt not in ("pcm", "wav"):
                 return self.fail(400, "response_format must be pcm or wav")
             if not 0.5 <= speed <= 2.0:
@@ -282,7 +304,11 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--threads", type=int, default=0, help="CPU threads for the model; 0 lets onnxruntime choose")
+    ap.add_argument("--voices", action="store_true", help="list the voices, one a line, and serve nothing")
     args = ap.parse_args()
+    if args.voices:
+        print("\n".join(voices(os.path.expanduser(args.model_dir))))
+        return
     reader = Reader(os.path.expanduser(args.model_dir), args.threads)
     reader.read("Gati.", "agon")       # a first reading, so the first real one is quick
     server = HTTPServer((args.host, args.port), handler(reader))
